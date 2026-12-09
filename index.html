@@ -25,6 +25,17 @@ const chatState=$('chat-state'),chatInput=$('chat-input'),chatSend=$('chat-send'
 const setChatState=(text,active=false)=>{chatState.textContent=text;chatState.style.color=active?'var(--green)':'var(--muted)';chatInput.disabled=!active;chatSend.disabled=!active};
 const addMessage=(text,mine=false)=>{const empty=$('chat-empty');if(empty)empty.remove();const item=document.createElement('div');item.className='message '+(mine?'mine':'theirs');const body=document.createElement('div');body.textContent=text;const time=document.createElement('small');time.textContent=new Date().toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});item.append(body,time);chatMessages.append(item);chatMessages.scrollTop=chatMessages.scrollHeight};
 const setupChat=connection=>{if(currentChat&&currentChat!==connection)currentChat.close();currentChat=connection;setChatState('Bağlanıyor…');connection.on('open',()=>{setChatState('Sohbet bağlı',true);chatInput.focus()});connection.on('data',data=>{if(data&&data.type==='chat'&&typeof data.text==='string')addMessage(data.text,false)});connection.on('close',()=>{if(currentChat===connection){currentChat=null;setChatState('Bağlantı kapalı')}});connection.on('error',error=>{console.error('Sohbet hatası:',error);setChatState('Sohbet hatası')});if(connection.open)setChatState('Sohbet bağlı',true)};
-const connectChat=target=>{if(!peer.open||!target)return;setupChat(peer.connect(target,{reliable:true}))};peer.on('connection',setupChat);
+const connectChat=target=>{if(!peer.open||!target)return;setupChat(peer.connect(target,{reliable:true,serialization:'json'}))};peer.on('connection',setupChat);
 $('call-btn').addEventListener('click',()=>{const target=$('call-id').value.trim();if(target&&target!==$('my-id').textContent)connectChat(target)});$('chat-form').addEventListener('submit',event=>{event.preventDefault();const text=chatInput.value.trim();if(!text||!currentChat?.open)return;currentChat.send({type:'chat',text});addMessage(text,true);chatInput.value='';chatInput.focus()});
+</script><script>
+const chatHeader=document.querySelector('.chat-head');
+if(chatHeader&&!$('chat-connect-btn')){
+  chatHeader.insertAdjacentHTML('beforeend','<button id="chat-connect-btn" class="icon-btn" type="button">Sohbeti bağla</button>');
+  $('chat-connect-btn').addEventListener('click',()=>{
+    const target=$('call-id').value.trim();
+    if(!target)return setChatState('Önce karşı taraf ID’sini girin.');
+    if(target===$('my-id').textContent)return setChatState('Kendinizle sohbet açamazsınız.');
+    connectChat(target);
+  });
+}
 </script></body></html>
