@@ -96,14 +96,17 @@ function createTile() {
   const root = document.createElement('div');
   root.className = 'tile no-video';
   const video = document.createElement('video');
-  video.autoplay = video.playsInline = true;
+  video.autoplay = video.playsInline = video.muted = true;
+  // Ses ayrı çalınır: görüntü karesi gelmeyen video öğesi sesi de başlatmaz.
+  const audio = document.createElement('audio');
+  audio.autoplay = true;
   const note = document.createElement('div');
   note.className = 'tile-note';
   const label = document.createElement('div');
   label.className = 'tile-label';
-  root.append(video, note, label);
+  root.append(video, audio, note, label);
   $('videos').append(root);
-  return { root, video, note, label };
+  return { root, video, audio, note, label };
 }
 
 function layout() {
@@ -116,7 +119,6 @@ function layout() {
 let micTrack = null, cameraTrack = null, screenTrack = null;
 let micOn = true, noiseSuppression = true;
 const localTile = createTile();
-localTile.video.muted = true;
 layout();
 
 // Kamera/mikrofon kapalıyken de hat açık kalsın; sonra yalnızca track değiştirilir.
@@ -346,9 +348,15 @@ function setCall(p, call) {
     if (p.call !== call) return;
     p.connected = true;
     clearTimeout(p.timer);
-    if (p.tile.video.srcObject !== stream) {
-      p.tile.video.srcObject = stream;
-      playVideo(p.tile.video);
+    const { video, audio } = p.tile;
+    const sound = stream.getAudioTracks()[0];
+    if (sound && audio.srcObject?.getAudioTracks()[0] !== sound) {
+      audio.srcObject = new MediaStream([sound]);
+      playMedia(audio);
+    }
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+      playMedia(video);
     }
     renderPeer(p);
     updateCallUi();
@@ -397,7 +405,7 @@ function removePeer(p) {
   p.call = p.conn = null;            // close olayları tekrar işlenmesin
   if (conn?.open) conn.close({ flush: true }); else conn?.close();
   call?.close();
-  p.tile.video.srcObject = null;
+  p.tile.video.srcObject = p.tile.audio.srcObject = null;
   p.tile.root.remove();
   layout();
   limitBitrate();
@@ -439,11 +447,11 @@ function updateCallUi() {
 }
 
 // Tarayıcı sesi engellerse ilk dokunuşta başlat.
-function playVideo(video) {
-  video.play().catch(error => {
+function playMedia(element) {
+  element.play().catch(error => {
     if (error.name !== 'NotAllowedError') return;
     toast('Sesi açmak için sayfaya dokunun');
-    addEventListener('click', () => video.play().catch(() => {}), { once: true });
+    addEventListener('click', () => element.play().catch(() => {}), { once: true });
   });
 }
 
