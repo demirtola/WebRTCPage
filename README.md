@@ -43,22 +43,18 @@ Varsayılan dosya adlarını değiştirmek için:
 python webrtc_test_client.py --video-file .\ornek.mp4 --audio-file .\ornek.mp3
 ```
 
-## Raspberry Pi için sade istemci
+## Raspberry Pi kamerası (`/metepi`)
 
-Modern Raspberry Pi kameralarında `rpicam-vid` kullanılır; USB/V4L2 kamera
-varsa `/dev/video0` yedeği kullanılır. Mikrofon varsa ALSA `default` cihazı
-açılır:
+`metepi.html`, sabit `metepi` ID'li Pi'ye bağlanır: görüntü, mesajlaşma ve canlı
+kamera ayarları. Pi'de iki dosya `~/WebRTC` içinde yan yana durur:
+
+- `raspi_webrtc_client.py` → `webRTCClient.py` (`.venv` ile çalışır)
+- `raspi_camera_worker.py` → `camera_worker.py` (sistem Python'u, otomatik başlar)
 
 ```bash
-python3 -m pip install -r requirements.txt
-python3 raspi_webrtc_client.py
+sudo apt install --no-install-recommends python3-picamera2
+cd ~/WebRTC && .venv/bin/python webRTCClient.py
 ```
 
-Program `metepiHHMM` biçiminde ID üretir. Karşı taraf ID'sini komut satırından
-da verebilirsiniz: `python3 raspi_webrtc_client.py 123-456`. Gelen sohbet
-mesajları terminale yazdırılır.
-
-HTML tarafındaki sohbet eski varsayılan BinaryPack serileştirmesini kullansa da
-istemci küçük sohbet mesajları için bunu da okuyup yazabilir. Python istemcisinin
-başlattığı sohbet ise daha kolay birlikte çalışabilirlik için JSON serileştirmesi
-kullanır.
+Terminale yazılan satırlar bağlı sayfalara mesaj olarak gider. Web'den gelen
+mesajlar `handle_text()` fonksiyonuna düşer.
