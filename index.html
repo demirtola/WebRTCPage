@@ -36,7 +36,7 @@
 
 <section class="card hero">
   <div><h2>Yeni bir görüşme başlat</h2><p>ID’nizi arkadaşlarınızla paylaşın veya gruptaki herhangi birinin ID’sini girin. Gruba katılan herkes birbirine bağlanır.</p></div>
-  <div class="identity"><div class="label">Sizin bağlantı ID’niz</div><div class="id-row"><span id="my-id" class="my-id">Hazırlanıyor…</span><button id="copy-btn" class="icon-btn" title="ID'yi kopyala" aria-label="ID'yi kopyala">⧉</button></div></div>
+  <div class="identity"><div class="label">Sizin bağlantı ID’niz</div><div class="id-row"><span id="my-id" class="my-id">Hazırlanıyor…</span><button id="copy-btn" class="icon-btn" title="ID'yi kopyala" aria-label="ID'yi kopyala">⧉</button><button id="link-btn" class="icon-btn" title="Davet bağlantısını kopyala">🔗 Bağlantı</button></div></div>
 </section>
 
 <section class="workspace">
@@ -85,6 +85,8 @@ const PI_ID = 'metepi';            // Pi kendisi arama başlatmaz, hep o aranır
 const CONNECT_TIMEOUT = 20000;
 const randomPart = () => 100 + Math.floor(Math.random() * 900);
 const myId = `${randomPart()}-${randomPart()}`;
+// Davet bağlantısı: /?id=123-456 açılınca o kişiye kendiliğinden bağlanılır.
+let inviteId = new URLSearchParams(location.search).get('id')?.trim() || '';
 
 /* ---------- arayüz yardımcıları ---------- */
 function setStatus(title, detail = '', error = false) {
@@ -544,6 +546,10 @@ peer.on('open', id => {
   $('my-id').textContent = id;
   setServer('online', 'Sunucuya bağlı');
   updateCallUi();
+  const invite = inviteId;
+  inviteId = '';                    // sunucuya yeniden bağlanınca tekrar arama
+  if (/^\d{3}-\d{3}$/.test(invite)) connectTo(invite);
+  else if (invite) setStatus('Geçersiz davet bağlantısı.', 'Kodu elle girin.', true);
 });
 peer.on('call', call => {
   if (losesTie(call)) return call.close();
@@ -590,6 +596,11 @@ addEventListener('pageshow', event => { if (event.persisted) location.reload(); 
 $('copy-btn').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(myId); toast('ID kopyalandı'); }
   catch { toast('ID: ' + myId); }
+});
+$('link-btn').addEventListener('click', async () => {
+  const link = `${location.origin}/?id=${myId}`;
+  try { await navigator.clipboard.writeText(link); toast('Davet bağlantısı kopyalandı'); }
+  catch { toast(link); }
 });
 $('my-name').value = localStorage.getItem('relay-name') || '';
 $('my-name').addEventListener('change', () => {
