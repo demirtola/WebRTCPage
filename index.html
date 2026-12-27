@@ -83,7 +83,7 @@
     <div class="chat">
       <div class="chat-head"><h3>Sohbet</h3><span id="chat-state" class="chat-state">Bağlantı bekleniyor</span></div>
       <div id="chat-messages" class="chat-messages"><div id="chat-empty" class="chat-empty">Bağlantı kurulduğunda mesajlaşabilirsiniz.</div></div>
-      <form id="chat-form" class="chat-form"><button id="file-btn" class="icon-btn" type="button" title="Dosya gönder" aria-label="Dosya gönder" disabled>📎</button><input id="file-input" type="file" multiple hidden><input id="chat-input" type="text" maxlength="1000" autocomplete="off" aria-label="Mesaj" placeholder="Mesajınızı yazın…" disabled><button id="chat-send" class="primary" type="submit" disabled>Gönder</button></form>
+      <form id="chat-form" class="chat-form"><button id="file-btn" class="icon-btn" type="button" title="Dosya gönder" aria-label="Dosya gönder" disabled>📎</button><input id="file-input" type="file" multiple hidden><input id="chat-input" type="text" maxlength="1000" autocomplete="off" aria-label="Mesaj" placeholder="Mesaj yazın, resim yapıştırın…" disabled><button id="chat-send" class="primary" type="submit" disabled>Gönder</button></form>
     </div>
   </aside>
 </section>
@@ -931,11 +931,22 @@ function receiveFileData(p, data) {
 }
 
 let fileQueue = Promise.resolve();       // dosyalar sırayla gider
+function queueFiles(files) {
+  for (const file of files) fileQueue = fileQueue.then(() => sendFile(file)).catch(console.warn);
+}
 $('file-btn').addEventListener('click', () => $('file-input').click());
 $('file-input').addEventListener('change', event => {
-  for (const file of event.target.files)
-    fileQueue = fileQueue.then(() => sendFile(file)).catch(console.warn);
+  queueFiles([...event.target.files]);
   event.target.value = '';
+});
+// Ctrl+V: panodaki ekran görüntüsünü veya dosyayı gönder; metin normal yapışır.
+addEventListener('paste', event => {
+  const { files, types } = event.clipboardData;
+  if (!files.length || types.includes('text/plain')) return;
+  event.preventDefault();
+  const time = new Date().toLocaleTimeString('tr-TR').replace(/:/g, '-');
+  queueFiles([...files].map(file => file.name === 'image.png'
+    ? new File([file], `ekran-goruntusu-${time}.png`, { type: file.type }) : file));
 });
 
 /* ---------- başlangıç: mikrofon açık, kamera kapalı ---------- */
