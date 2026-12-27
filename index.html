@@ -24,6 +24,13 @@
 .tile:fullscreen video{object-fit:contain}
 .share-option{display:flex;align-items:center;gap:9px;min-height:40px;margin-top:8px;color:var(--muted);font-size:14px;cursor:pointer}
 .share-option input{width:18px;height:18px;margin:0;accent-color:var(--primary)}
+.tile.speaking{border-color:var(--green);box-shadow:0 0 0 2px var(--green)}
+.tile-volume{position:absolute;top:10px;left:10px;display:flex;align-items:center;gap:7px;height:40px;padding:0 10px;border-radius:8px;background:#070a11b8;font-size:15px;cursor:default}
+.tile-volume input{width:80px;height:24px;padding:0;border:0;background:none;accent-color:var(--primary);cursor:pointer}
+.room-form{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.room-row{display:flex;gap:7px}.room-row input{min-width:0}.room-row .primary{width:auto;white-space:nowrap}
+.file-card{display:grid;gap:4px}.file-card a{color:inherit;font-weight:600}.file-card img{display:block;max-width:100%;max-height:180px;border-radius:7px}.file-card span{font-size:11px;opacity:.8}
+.chat-form #file-btn{padding:8px 11px;font-size:16px}
 .device-control select{font-size:16px}
 .message b{display:block;font-size:12px;color:#b9c6e4}
 @media(max-width:560px){.videos{--cols:1!important}.videos[data-count="3"],.videos[data-count="4"],.videos[data-count="5"],.videos[data-count="6"]{--cols:2!important;gap:8px}.controls{flex-wrap:wrap}.control{flex:1 1 40%}input{font-size:16px}}
@@ -58,6 +65,10 @@
       <div class="field"><label class="label" for="call-id">Katılımcı ID’si</label><input id="call-id" type="text" autocomplete="off" placeholder="ör. 123-456"></div>
       <button id="call-btn" class="primary" type="submit">Bağlan <span>↗</span></button>
     </form>
+    <form id="room-form" class="room-form">
+      <label class="label" for="room-name">Kalıcı oda</label>
+      <div class="room-row" style="margin-top:7px"><input id="room-name" type="text" maxlength="30" autocomplete="off" placeholder="ör. mete"><button class="primary" type="submit">Odaya gir</button></div>
+    </form>
     <div id="status" class="status" role="status"></div>
     <div class="device-control">
       <div class="device-title">Medya cihazları</div>
@@ -72,7 +83,7 @@
     <div class="chat">
       <div class="chat-head"><h3>Sohbet</h3><span id="chat-state" class="chat-state">Bağlantı bekleniyor</span></div>
       <div id="chat-messages" class="chat-messages"><div id="chat-empty" class="chat-empty">Bağlantı kurulduğunda mesajlaşabilirsiniz.</div></div>
-      <form id="chat-form" class="chat-form"><input id="chat-input" type="text" maxlength="1000" autocomplete="off" aria-label="Mesaj" placeholder="Mesajınızı yazın…" disabled><button id="chat-send" class="primary" type="submit" disabled>Gönder</button></form>
+      <form id="chat-form" class="chat-form"><button id="file-btn" class="icon-btn" type="button" title="Dosya gönder" aria-label="Dosya gönder" disabled>📎</button><input id="file-input" type="file" multiple hidden><input id="chat-input" type="text" maxlength="1000" autocomplete="off" aria-label="Mesaj" placeholder="Mesajınızı yazın…" disabled><button id="chat-send" class="primary" type="submit" disabled>Gönder</button></form>
     </div>
   </aside>
 </section>
@@ -87,6 +98,8 @@ const randomPart = () => 100 + Math.floor(Math.random() * 900);
 const myId = `${randomPart()}-${randomPart()}`;
 // Davet bağlantısı: /?id=123-456 açılınca o kişiye kendiliğinden bağlanılır.
 let inviteId = new URLSearchParams(location.search).get('id')?.trim() || '';
+// Kalıcı oda: /?room=mete her zaman aynı odaya götürür.
+let inviteRoom = new URLSearchParams(location.search).get('room')?.trim() || '';
 
 /* ---------- arayüz yardımcıları ---------- */
 function setStatus(title, detail = '', error = false) {
@@ -136,6 +149,54 @@ function layout() {
   $('videos').dataset.count = count;
   $('videos').style.setProperty('--cols', Math.ceil(Math.sqrt(count)));
 }
+
+/* ---------- bildirim sesi ve konuşan kişi ---------- */
+const soundContext = new AudioContext();
+addEventListener('click', () => soundContext.resume().catch(() => {}));
+function chime(...notes) {
+  if (soundContext.state !== 'running') return;   // tarayıcı henüz sese izin vermedi
+  notes.forEach((frequency, i) => {
+    const start = soundContext.currentTime + i * 0.13;
+    const tone = soundContext.createOscillator(), gain = soundContext.createGain();
+    tone.frequency.value = frequency;
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(0.12, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.25);
+    tone.connect(gain).connect(soundContext.destination);
+    tone.start(start);
+    tone.stop(start + 0.26);
+  });
+}
+const joinSound = () => chime(523, 784), leaveSound = () => chime(523, 349);
+
+let micMeter = null;
+function updateMicMeter() {
+  if (micMeter?.track === micTrack) return;
+  micMeter?.source.disconnect();
+  micMeter = null;
+  if (!micTrack) return;
+  const source = soundContext.createMediaStreamSource(new MediaStream([micTrack]));
+  const analyser = soundContext.createAnalyser();
+  analyser.fftSize = 1024;
+  source.connect(analyser);
+  micMeter = { track: micTrack, source, analyser, samples: new Float32Array(1024) };
+}
+function micLevel() {
+  if (!micMeter) return 0;
+  micMeter.analyser.getFloatTimeDomainData(micMeter.samples);
+  return Math.max(...micMeter.samples.map(Math.abs));
+}
+function showSpeaking(tile, level) {
+  if (level > 0.03) tile.spokeAt = Date.now();
+  tile.root.classList.toggle('speaking', Date.now() - (tile.spokeAt || 0) < 500);
+}
+setInterval(() => {
+  showSpeaking(localTile, micLevel());
+  for (const p of peers.values()) {
+    const receiver = p.call?.peerConnection?.getReceivers().find(x => x.track.kind === 'audio');
+    showSpeaking(p.tile, receiver?.getSynchronizationSources?.()[0]?.audioLevel || 0);
+  }
+}, 150);
 
 /* ---------- kendi medyamız ---------- */
 let micTrack = null, cameraTrack = null, screenTrack = null, screenSound = null;
@@ -191,6 +252,7 @@ const myState = () => ({
 function mediaChanged() {
   if (micTrack) micTrack.enabled = micOn;
   updateMix();
+  updateMicMeter();
   for (const p of peers.values()) {
     p.audioSender?.replaceTrack(outgoingAudio()).catch(console.warn);
     p.videoSender?.replaceTrack(outgoingVideo()).catch(console.warn);
@@ -379,11 +441,40 @@ function ensurePeer(id) {
       if (!p.connected) { removePeer(p); setStatus('Bağlanılamadı.', `${id} yanıt vermedi.`, true); }
     }, CONNECT_TIMEOUT);
     peers.set(id, p);
+    addVolume(p);
     layout();
     renderPeer(p);
     updateCallUi();
   }
   return p;
+}
+
+const volumes = new Map();      // id -> 0..1; yeniden bağlanınca korunur
+function addVolume(p) {
+  const { root, audio } = p.tile;
+  const box = document.createElement('label');
+  box.className = 'tile-volume';
+  box.title = 'Bu kişinin sesi';
+  const icon = document.createElement('span');
+  const slider = document.createElement('input');
+  slider.type = 'range';
+  slider.min = 0; slider.max = 1;
+  slider.ariaLabel = 'Bu kişinin ses düzeyi';
+  audio.volume = 0.5;
+  slider.step = audio.volume === 0.5 ? 0.05 : 1;   // iPhone yalnızca aç/kapat destekler
+  slider.value = volumes.get(p.id) ?? 1;
+  const apply = () => {
+    const volume = Number(slider.value);
+    volumes.set(p.id, volume);
+    audio.volume = volume;
+    audio.muted = volume === 0;
+    icon.textContent = volume === 0 ? '🔇' : '🔊';
+  };
+  slider.addEventListener('input', apply);
+  box.addEventListener('click', event => event.stopPropagation());   // tam ekrana geçmesin
+  box.append(icon, slider);
+  root.append(box);
+  apply();
 }
 
 const peerName = p => p.state?.name || p.id;
@@ -416,6 +507,7 @@ function setCall(p, call) {
   p.videoSender = senders.find(s => s.track?.kind === 'video');
   call.on('stream', stream => {
     if (p.call !== call) return;
+    if (!p.connected) joinSound();
     p.connected = true;
     clearTimeout(p.timer);
     const { video, audio } = p.tile;
@@ -457,6 +549,7 @@ function watch(p, slot, link) {
 function lost(p) {
   const retry = p.failed && p.connected;   // ağ koptu; kendi isteğiyle ayrılmadı
   const name = peerName(p);
+  if (p.connected) leaveSound();
   removePeer(p);
   if (!retry) {
     recentlyLeft.set(p.id, Date.now());
@@ -477,6 +570,12 @@ function removePeer(p) {
   call?.close();
   p.tile.video.srcObject = p.tile.audio.srcObject = null;
   p.tile.root.remove();
+  p.incoming?.card.fail('Yarım kaldı');
+  p.incoming = null;
+  if (room && !room.lobby && room.host === p.id) {   // odayı tutan ayrıldı, yerine geç
+    room.host = null;
+    claimRoom(room, 500 + Math.random() * 2000);
+  }
   layout();
   limitBitrate();
   updateCallUi();
@@ -491,6 +590,10 @@ function onData(p, data) {
   if (!data || typeof data !== 'object') return;
   if (data.type === 'chat' && typeof data.text === 'string') {
     addMessage(data.text, peerName(p));
+  } else if (data.type === 'file') {
+    receiveFile(p, data);
+  } else if (data.type === 'file-data') {
+    receiveFileData(p, data);
   } else if (data.type === 'state') {
     p.state = { name: String(data.name || '').slice(0, 30), mic: !!data.mic, cam: !!data.cam, screen: !!data.screen };
     renderPeer(p);
@@ -507,12 +610,13 @@ function onData(p, data) {
 function updateCallUi() {
   const connected = [...peers.values()].filter(p => p.connected).length;
   const chats = openIds().length;
-  $('hangup-btn').disabled = !peers.size;
-  $('chat-input').disabled = $('chat-send').disabled = !chats;
+  $('hangup-btn').disabled = !peers.size && !room;
+  $('chat-input').disabled = $('chat-send').disabled = $('file-btn').disabled = !chats;
   $('chat-state').textContent = chats ? `${chats} kişiye bağlı` : 'Bağlantı bekleniyor';
   $('chat-state').style.color = chats ? 'var(--green)' : 'var(--muted)';
   if (connected) setStatus('Görüşme aktif.', `Sizinle birlikte ${connected + 1} kişi.`);
   else if (peers.size) setStatus('Bağlanıyor…');
+  else if (room) setStatus(`Oda: ${room.name}.`, room.host === myId ? 'Arkadaşlarınız bekleniyor.' : 'Odaya bağlanılıyor…');
   else if (peer.open) setStatus('Hazır.', 'Bir ID girin veya kendi ID’nizi paylaşın.');
 }
 
@@ -526,13 +630,14 @@ function playMedia(element) {
 }
 
 /* ---------- PeerJS ---------- */
-const peer = new Peer(myId, {
+const peerOptions = {
   host: 'vds.demirtola.net', port: 9000, secure: true, path: '/',
   config: { iceServers: [
     { urls: 'stun:vds.demirtola.net:3478' },
     { urls: 'turn:vds.demirtola.net:3478', username: 'mete', credential: '684424' },
   ] },
-});
+};
+const peer = new Peer(myId, peerOptions);
 function setServer(state, text) {
   $('connection-dot').className = 'dot ' + state;
   $('connection-text').textContent = text;
@@ -546,8 +651,9 @@ peer.on('open', id => {
   $('my-id').textContent = id;
   setServer('online', 'Sunucuya bağlı');
   updateCallUi();
-  const invite = inviteId;
-  inviteId = '';                    // sunucuya yeniden bağlanınca tekrar arama
+  const invite = inviteId, invitedRoom = inviteRoom;
+  inviteId = inviteRoom = '';       // sunucuya yeniden bağlanınca tekrar arama
+  if (invitedRoom) return enterRoom(invitedRoom);
   if (/^\d{3}-\d{3}$/.test(invite)) connectTo(invite);
   else if (invite) setStatus('Geçersiz davet bağlantısı.', 'Kodu elle girin.', true);
 });
@@ -579,6 +685,98 @@ peer.on('error', error => {
   }
 });
 
+/* ---------- kalıcı oda ----------
+   Odadakilerden biri sunucuda odanın sabit ID'sini tutar ve gelenlere kendi
+   ID'sini söyler; gerisini grup bağlantısı halleder. O ayrılınca başkası devralır. */
+let room = null;                 // { name, id, lobby, host, timer }
+
+const roomSlug = name => name.toLowerCase().replace(/ı/g, 'i').normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 30).replace(/^-|-$/g, '');
+
+function enterRoom(text) {
+  const name = roomSlug(text);
+  if (!name) return setStatus('Geçersiz oda adı.', 'Harf veya rakam kullanın.', true);
+  $('room-name').value = name;
+  if (room?.name === name) return toast('Zaten bu odadasınız');
+  leaveCall();
+  room = { name, id: 'relay-oda-' + name, lobby: null, host: null, timer: 0 };
+  history.replaceState(null, '', `${location.pathname}?room=${name}`);
+  $('link-btn').textContent = '🔗 Oda bağlantısı';
+  updateCallUi();
+  claimRoom(room);
+}
+
+function leaveRoom() {
+  if (!room) return;
+  const { lobby, timer } = room;
+  room = null;
+  clearTimeout(timer);
+  lobby?.destroy();
+  $('link-btn').textContent = '🔗 Bağlantı';
+}
+
+function leaveCall() {
+  leaveRoom();
+  for (const p of [...peers.values()]) removePeer(p);
+  updateCallUi();
+}
+
+// Odanın ID'si boşsa al; doluysa tutan kişiye bağlan.
+function claimRoom(r, delay = 0) {
+  clearTimeout(r.timer);
+  r.timer = setTimeout(() => {
+    if (room !== r || r.lobby) return;
+    if (!peer.open) return claimRoom(r, 2000);
+    const lobby = r.lobby = new Peer(r.id, peerOptions);
+    lobby.on('open', () => {
+      if (r.lobby !== lobby) return;
+      r.host = myId;
+      updateCallUi();
+    });
+    lobby.on('connection', conn => conn.on('open', () => conn.send({ type: 'room', id: myId })));
+    lobby.on('disconnected', () => setTimeout(() => {
+      if (r.lobby === lobby && lobby.disconnected && !lobby.destroyed) lobby.reconnect();
+    }, 2000));
+    lobby.on('error', error => {
+      if (r.lobby !== lobby) return;
+      const taken = error.type === 'unavailable-id';
+      if (!taken && r.host === myId) return;       // 'disconnected' yeniden bağlar
+      r.lobby = r.host = null;
+      lobby.destroy();
+      if (taken) askRoom(r); else claimRoom(r, 5000);
+    });
+  }, delay);
+}
+
+function askRoom(r) {
+  if (room !== r) return;
+  if (!peer.open) return claimRoom(r, 2000);
+  const conn = peer.connect(r.id, { label: 'room', reliable: true, serialization: 'json' });
+  let done = false;
+  const finish = retryDelay => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    conn.close();
+    if (retryDelay) claimRoom(r, retryDelay);
+  };
+  const timer = setTimeout(() => finish(3000), 8000);
+  conn.on('error', () => finish(3000));
+  conn.on('data', data => {
+    if (done || data?.type !== 'room' || !/^\d{3}-\d{3}$/.test(data.id)) return;
+    finish();
+    if (room !== r) return;
+    r.host = data.id;
+    connectTo(data.id);
+  });
+}
+
+$('room-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!peer.open) return setStatus('Henüz hazır değil.', 'Sunucu bağlantısı bekleniyor.', true);
+  enterRoom($('room-name').value);
+});
+
 $('call-form').addEventListener('submit', event => {
   event.preventDefault();
   const id = $('call-id').value.trim();
@@ -589,8 +787,8 @@ $('call-form').addEventListener('submit', event => {
   connectTo(id);
   $('call-id').value = '';
 });
-$('hangup-btn').addEventListener('click', () => { for (const p of [...peers.values()]) removePeer(p); });
-addEventListener('pagehide', () => { for (const p of [...peers.values()]) removePeer(p); });
+$('hangup-btn').addEventListener('click', leaveCall);
+addEventListener('pagehide', leaveCall);
 addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 
 $('copy-btn').addEventListener('click', async () => {
@@ -598,7 +796,7 @@ $('copy-btn').addEventListener('click', async () => {
   catch { toast('ID: ' + myId); }
 });
 $('link-btn').addEventListener('click', async () => {
-  const link = `${location.origin}/?id=${myId}`;
+  const link = `${location.origin}/?${room ? 'room=' + room.name : 'id=' + myId}`;
   try { await navigator.clipboard.writeText(link); toast('Davet bağlantısı kopyalandı'); }
   catch { toast(link); }
 });
@@ -631,6 +829,113 @@ $('chat-form').addEventListener('submit', event => {
   broadcast({ type: 'chat', text });
   addMessage(text);
   $('chat-input').value = '';
+});
+
+/* ---------- dosya gönderme ----------
+   Sohbet kanalından parça parça gider; PeerJS JSON mesajı ~16 KB'ı aşamaz. */
+const MAX_FILE = 100 * 1024 * 1024;
+const FILE_CHUNK = 12000, FILE_BLOCK = FILE_CHUNK * 40, FILE_BUFFER = 1024 * 1024;
+const PREVIEW_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const fileSize = bytes => bytes < 1048576 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+
+function fileCard(name, size) {
+  const root = document.createElement('div');
+  root.className = 'file-card';
+  const title = document.createElement('a');
+  title.textContent = name;
+  const info = document.createElement('span');
+  root.append(title, info);
+  const card = {
+    root,
+    progress: part => { info.textContent = `${fileSize(size)} · %${Math.floor(part * 100)}`; },
+    fail: text => { info.textContent = `${fileSize(size)} · ${text}`; },
+    done(blob, text) {
+      info.textContent = `${fileSize(size)} · ${text}`;
+      title.href = URL.createObjectURL(blob);
+      title.download = name;             // hep indirilir, sayfa içinde açılmaz
+      if (!PREVIEW_TYPES.includes(blob.type)) return;
+      const image = document.createElement('img');
+      image.alt = name;
+      image.src = title.href;
+      root.prepend(image);
+    },
+  };
+  card.progress(0);
+  return card;
+}
+
+function bufferBelow(channel, limit) {
+  if (channel.readyState !== 'open' || channel.bufferedAmount <= limit) return;
+  channel.bufferedAmountLowThreshold = limit;
+  return new Promise(resolve => {
+    channel.addEventListener('bufferedamountlow', resolve, { once: true });
+    channel.addEventListener('close', resolve, { once: true });
+  });
+}
+
+async function sendFileTo(p, file, onProgress) {
+  const conn = p.conn;
+  const check = () => { if (p.conn !== conn || !conn.open) throw new Error('bağlantı koptu'); };
+  conn.send({ type: 'file', name: file.name, size: file.size, mime: file.type });
+  for (let start = 0; start < file.size; start += FILE_BLOCK) {
+    const block = new Uint8Array(await file.slice(start, start + FILE_BLOCK).arrayBuffer());
+    await bufferBelow(conn.dataChannel, FILE_BUFFER);
+    check();
+    for (let i = 0; i < block.length; i += FILE_CHUNK)
+      conn.send({ type: 'file-data', data: btoa(String.fromCharCode(...block.subarray(i, i + FILE_CHUNK))) });
+    onProgress(block.length);
+  }
+  await bufferBelow(conn.dataChannel, 0);
+  check();
+}
+
+async function sendFile(file) {
+  if (!file.size) return toast(`${file.name} boş`);
+  if (file.size > MAX_FILE) return toast(`${file.name} çok büyük (en fazla 100 MB)`);
+  // Durum bildirmeyen katılımcı (ör. Raspberry Pi) dosya alamaz.
+  const targets = [...peers.values()].filter(p => p.conn?.open && p.state);
+  if (!targets.length) return toast('Dosya gönderilecek kimse yok');
+  const card = fileCard(file.name, file.size);
+  addMessage(card.root);
+  let sent = 0, reached = 0;
+  await Promise.all(targets.map(async p => {
+    try {
+      await sendFileTo(p, file, bytes => card.progress((sent += bytes) / (file.size * targets.length)));
+      reached++;
+    } catch (error) { console.warn(p.id, error); }
+  }));
+  if (reached) card.done(file, reached === targets.length ? 'Gönderildi' : `${reached}/${targets.length} kişiye gönderildi`);
+  else card.fail('Gönderilemedi');
+}
+
+function receiveFile(p, data) {
+  p.incoming?.card.fail('Yarım kaldı');
+  p.incoming = null;
+  if (!Number.isInteger(data.size) || data.size < 1 || data.size > MAX_FILE) return;
+  const card = fileCard(String(data.name || 'dosya').slice(0, 200), data.size);
+  p.incoming = { card, size: data.size, mime: data.mime, received: 0, parts: [] };
+  addMessage(card.root, peerName(p));
+}
+
+function receiveFileData(p, data) {
+  const file = p.incoming;
+  if (!file || typeof data.data !== 'string') return;
+  const part = Uint8Array.from(atob(data.data), c => c.charCodeAt(0));
+  file.parts.push(part);
+  file.received += part.length;
+  if (file.received < file.size) return file.card.progress(file.received / file.size);
+  p.incoming = null;
+  if (file.received > file.size) return file.card.fail('Bozuk dosya');
+  const type = PREVIEW_TYPES.includes(file.mime) ? file.mime : 'application/octet-stream';
+  file.card.done(new Blob(file.parts, { type }), 'İndirmek için ada dokunun');
+}
+
+let fileQueue = Promise.resolve();       // dosyalar sırayla gider
+$('file-btn').addEventListener('click', () => $('file-input').click());
+$('file-input').addEventListener('change', event => {
+  for (const file of event.target.files)
+    fileQueue = fileQueue.then(() => sendFile(file)).catch(console.warn);
+  event.target.value = '';
 });
 
 /* ---------- başlangıç: mikrofon açık, kamera kapalı ---------- */
