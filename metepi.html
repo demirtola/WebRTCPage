@@ -46,6 +46,22 @@ video { display: block; width: 100%; height: 100%; object-fit: contain; }
   border: 0; border-radius: 8px; background: #000a; font-size: 14px;
 }
 
+#lock {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 10px; padding: 16px; background: #000;
+}
+#lock div { display: flex; gap: 8px; width: min(100%, 320px); }
+#pin {
+  flex: 1; min-width: 0; min-height: 46px; padding: 0 14px; letter-spacing: .12em;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--field);
+  -webkit-text-security: disc;
+}
+#lock button {
+  min-height: 46px; padding: 0 18px; border: 0; border-radius: 10px;
+  background: var(--accent); color: var(--accent-ink); font-weight: 600;
+}
+#pin-error { min-height: 1.45em; margin: 0; color: var(--bad); font-size: 14px; }
+
 #side { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
 #tabs { display: flex; border-bottom: 1px solid var(--line); }
 #tabs button {
@@ -107,6 +123,14 @@ button:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
     <video id="video" autoplay muted playsinline></video>
     <div id="cover">Kamera bekleniyor…</div>
     <button id="fullscreen" type="button">Tam ekran</button>
+    <form id="lock" hidden>
+      <label for="pin">Kamerayı açmak için PIN girin</label>
+      <div>
+        <input id="pin" type="text" inputmode="numeric" maxlength="40" autocomplete="off" enterkeyhint="go">
+        <button type="submit">Aç</button>
+      </div>
+      <p id="pin-error" role="alert"></p>
+    </form>
   </section>
 
   <section id="side">
@@ -179,6 +203,7 @@ function showCover(text) {
 function dropConnection() {
   clearTimeout(connectTimer);
   const oldConn = conn, oldCall = call;
+  $('lock').hidden = true;
   conn = call = null;               // önce sıfırla: close olayları yeniden tetiklemesin
   oldConn?.close();
   oldCall?.close();
@@ -207,7 +232,9 @@ function connect() {
     clearTimeout(connectTimer);
     unanswered = 0;
     setStatus('on', 'Bağlı');
-    current.send({ type: 'camera-get' });
+    const token = sessionStorage.getItem('metepi-token');
+    if (token) current.send({ type: 'auth', token });
+    current.send({ type: 'camera-get' });     // kilitliyse Pi PIN ister
     ping();
   });
   current.on('data', data => { if (conn === current) onData(data); });
@@ -262,6 +289,8 @@ function onData(data) {
   if (data.type === 'pong') {
     unanswered = 0;
     $('rtt').textContent = Math.round(performance.now() - data.t) + ' ms';
+  } else if (data.type === 'auth') {
+    onAuth(data);
   } else if (data.type === 'chat' && typeof data.text === 'string') {
     addMessage(data.text, false);
   } else if (data.type === 'ack') {
@@ -271,6 +300,32 @@ function onData(data) {
     showSettings(data.settings);
   }
 }
+
+/* ---------- PIN ---------- */
+function onAuth(data) {
+  if (data.ok) {
+    if (typeof data.token === 'string') sessionStorage.setItem('metepi-token', data.token);
+    $('lock').hidden = true;
+    $('pin').value = '';
+    setStatus('on', 'Bağlı');
+    showCover('Kamera açılıyor…');
+    conn.send({ type: 'camera-get' });
+    return;
+  }
+  const first = $('lock').hidden;
+  sessionStorage.removeItem('metepi-token');
+  setStatus('wait', 'PIN bekleniyor');
+  $('lock').hidden = false;
+  if (data.error === 'wait') $('pin-error').textContent = `Çok fazla deneme. ${Number(data.wait)} sn bekleyin.`;
+  else if (data.error === 'pin') $('pin-error').textContent = 'PIN yanlış.';
+  else if (first) $('pin-error').textContent = '';
+  if (data.error) $('pin').select();
+}
+$('lock').addEventListener('submit', event => {
+  event.preventDefault();
+  const pin = $('pin').value.trim();
+  if (pin && conn?.open) conn.send({ type: 'auth', pin });
+});
 
 /* ---------- mesajlar ---------- */
 let messageId = 0;
