@@ -104,10 +104,21 @@ button:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
 .check input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 #reset { align-self: flex-start; min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; background: none; }
 
-@media (min-width: 820px), (orientation: landscape) and (max-height: 500px) {
+/* Klavye açılınca dik telefon da "yatay" sayılır; genişlik şartı bunu ayırır. */
+@media (min-width: 820px), (orientation: landscape) and (max-height: 500px) and (min-width: 560px) {
   main { flex-direction: row; }
   #stage { flex: 1; width: auto; min-width: 0; aspect-ratio: auto; max-height: none; }
   #side { flex: 0 0 clamp(270px, 32%, 380px); }
+}
+/* Dik telefonda klavye açık: mesajlara yer kalsın. */
+@media (max-width: 559px) and (max-height: 500px) {
+  #stage { max-height: 32dvh; }
+}
+/* PIN girilene kadar mesajlar gizli, PIN kutusu tüm alanı kullanır. */
+main:has(#lock:not([hidden])) #side { display: none; }
+main:has(#lock:not([hidden])) #stage { flex: 1; aspect-ratio: auto; max-height: none; }
+@media (max-width: 559px) {
+  #lock { justify-content: flex-start; padding-top: min(16dvh, 120px); }
 }
 </style>
 </head>
